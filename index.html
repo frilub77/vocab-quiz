@@ -500,7 +500,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
       next.hidden = false; next.focus();
     }
 
-    if(cur.kind === 'cloze') clozeBody(p, cur, type, finish);
+    if(cur.kind === 'cloze' || cur.kind === 'exam') clozeBody(p, cur, type, finish);
     else if(type === 'choice'){
       var row = el('div','wordrow');
       row.appendChild(el('div','word',cur.en));
