@@ -213,7 +213,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
         }).filter(function(a){ return a.length; });
         if(item.ans.length !== n){ bad++; return; }
       }
-      var key = [item.kind, item.en.toLowerCase(), book, lesson].join('|');
+      var key = [item.kind, item.en.toLowerCase(), book, lesson, item.kind === 'word' ? zh : ''].join('|');
       if(seen[key]) return;
       seen[key] = 1; out.push(item);
     });
