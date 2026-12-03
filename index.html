@@ -105,7 +105,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     {kind:'cloze',en:'to have a ______ sense ______ hearing',zh:'擁有敏銳的聽覺',book:'範例教材',lesson:'第一課',ans:[['keen'],['of']]},
     {kind:'cloze',en:'be ______ on V-ing',zh:'熱衷於…',book:'範例教材',lesson:'第二課',ans:[['keen']]}
   ];
-  var words = [], clozes = [], quiz = null;
+  var words = [], clozes = [], exams = [], quiz = null;
   var cfg = {kind:'word', book:'', lessons:[], mode:'choice', count:'all', custom:10, auto:false, scope:'all'};
   var $ = function(id){ return document.getElementById(id); };
   var HAS_TTS = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
@@ -154,7 +154,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     return e;
   }
   function setStatus(t){ $('status').textContent = t; }
-  function src(){ return cfg.kind === 'cloze' ? clozes : words; }
+  function src(){ return cfg.kind === 'cloze' ? clozes : cfg.kind === 'exam' ? exams : words; }
 
   /* ---------- 發音 ---------- */
   function speak(t){
@@ -194,17 +194,18 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     rows.forEach(function(r, i){
       var en = (r[0]||'').trim(), zh = (r[1]||'').trim();
       if(en && !zh){
-        var m = en.match(/^([\x00-\x7F]+?)\s*([^\x00-\x7F][\s\S]*)$/);
+        var m = en.match(/^([^\u2026\u3000-\u303f\u3400-\u9fff\uff00-\uffef]+?)\s*([\u2026\u3000-\u303f\u3400-\u9fff\uff00-\uffef][\s\S]*)$/);
         if(m){ en = m[1].trim(); zh = m[2].trim(); }
       }
-      if(!en || !zh) return;
+      var blank = /_{2,}/.test(en);
+      if(!en || (!zh && !blank)) return;
       if(i === 0 && /^(english|word|英文|單字)$/i.test(en)) return;
       var book = (r[2]||'').trim() || '未分類教材';
       var lesson = (r[3]||'').trim() || '未分課';
       var item = {kind:'word', en:en, zh:zh, book:book, lesson:lesson};
-      if(/_{2,}/.test(en)){
-        item.kind = 'cloze';
-        item.en = en.replace(/^\s*\d+(-\d+)?[.\s、)]+/, '');
+      if(blank){
+        item.kind = zh ? 'cloze' : 'exam';   /* 有空格、沒有中文 = 例句考題 */
+        item.en = en.replace(/^\s*\d+(-\d+)?\s*[.、)]\s*/, '');
         var n = item.en.split(/_{2,}/).length - 1;
         item.ans = (r[4]||'').split(/[;；,，]/).map(function(a){
           return a.split('/').map(function(x){ return x.trim(); }).filter(Boolean);
@@ -220,6 +221,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
   function split(items){
     words = items.filter(function(x){ return x.kind === 'word'; });
     clozes = items.filter(function(x){ return x.kind === 'cloze'; });
+    exams = items.filter(function(x){ return x.kind === 'exam'; });
   }
   function cacheSet(a){ try{ localStorage.setItem(CACHE, JSON.stringify(a)); }catch(e){} }
   function cacheGet(){
@@ -238,7 +240,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
         var res = toItems(parseCSV(t));
         split(res.items);
         if(res.items.length) cacheSet(res.items);
-        setStatus('題庫共 ' + words.length + ' 個單字、' + clozes.length + ' 題句型填空' +
+        setStatus('題庫共 ' + words.length + ' 個單字、' + clozes.length + ' 題句型填空' + (exams.length ? '、' + exams.length + ' 題例句考題' : '') +
           (res.bad ? '（有 ' + res.bad + ' 題因空格數與答案數不符而略過）' : ''));
         renderSetup();
       })
@@ -265,14 +267,15 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     quiz = null;
     var box = $('quiz'); box.textContent = '';
     var p = el('div','panel'); box.appendChild(p);
-    if(!words.length && !clozes.length){ p.appendChild(el('p','msg','題庫是空的，請老師先到試算表新增題目。')); return; }
-    if(cfg.kind === 'cloze' && !clozes.length) cfg.kind = 'word';
-    if(cfg.kind === 'word' && !words.length) cfg.kind = 'cloze';
+    if(!words.length && !clozes.length && !exams.length){ p.appendChild(el('p','msg','題庫是空的，請老師先到試算表新增題目。')); return; }
+    var kinds = [['word','單字',words],['cloze','句型填空',clozes],['exam','例句考題',exams]]
+      .filter(function(k){ return k[2].length; });
+    if(!kinds.some(function(k){ return k[0] === cfg.kind; })) cfg.kind = kinds[0][0];
 
     /* 練習內容 */
-    if(words.length && clozes.length){
+    if(kinds.length > 1){
       var f0 = field('練習內容'), c0 = el('div','chips');
-      [['word','單字'],['cloze','句型填空']].forEach(function(m){
+      kinds.forEach(function(m){
         c0.appendChild(chip('radio','kind',m[0],m[1],cfg.kind===m[0],function(){
           cfg.kind = m[0]; cfg.book = ''; cfg.lessons = []; renderSetup();
         }));
@@ -319,7 +322,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     f1.appendChild(sel); p.appendChild(f1);
 
     /* 課次：最新 20 個直接顯示，較早的用搜尋或下拉選單挑選 */
-    var RECENT = 18, oldQuery = '';
+    var RECENT = 20, oldQuery = '';
     var f2 = field('課次（可複選）'), lbox = el('div','chips'), older = el('div');
     var tools = el('div','chips'); tools.style.marginTop = '10px';
     var all = el('button','ghost','全選'), none = el('button','ghost','全不選');
@@ -390,7 +393,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     [['choice','選擇題'],['spell','拼寫題'],['mix','混合']].forEach(function(m){
       c3.appendChild(chip('radio','mode',m[0],m[1],cfg.mode===m[0],function(){ cfg.mode = m[0]; }));
     });
-    f3.appendChild(c3); p.appendChild(f3);
+    f3.appendChild(c3); if(cfg.kind !== 'exam') p.appendChild(f3);
 
     /* 題數 */
     var f4 = field('題數'), c4 = el('div','chips');
@@ -424,6 +427,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
   function begin(list){
     var canChoice = uniq(words.map(function(w){ return w.zh; })).length >= 4;
     quiz = {list:list, i:0, n:0, score:0, wrong:[], ended:false, types:list.map(function(it){
+      if(it.kind==='exam') return 'choice';
       if(cfg.mode==='spell') return 'spell';
       if(it.kind==='word' && !canChoice) return 'spell';
       if(cfg.mode==='choice') return 'choice';
@@ -439,7 +443,23 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     }
     return shuffle(picks.concat([word.zh]));
   }
-  function clozeOptions(alts){
+  /* 例句考題的選項：從同一份教材（同一次考試範圍）所有例句的答案中隨機抽 */
+  function examOptions(alts, cur){
+    var bad = alts.map(norm), correct = alts[0];
+    function answersOf(list){
+      return uniq([].concat.apply([], list.map(function(x){ return x.ans.map(function(a){ return a[0]; }); })));
+    }
+    var bank = answersOf(exams.filter(function(x){ return x.book === cur.book; }));
+    if(bank.length < 4) bank = answersOf(exams);
+    var picks = [], seen = {};
+    shuffle(bank).forEach(function(c){
+      var k = norm(c);
+      if(picks.length < 3 && bad.indexOf(k) < 0 && !seen[k]){ seen[k] = 1; picks.push(c); }
+    });
+    return shuffle(picks.concat([correct]));
+  }
+  function clozeOptions(alts, cur){
+    if(cur.kind === 'exam') return examOptions(alts, cur);
     var bad = alts.map(norm), correct = alts[0];
     var isPrep = PREPS.indexOf(norm(correct)) >= 0;
     var bank = uniq([].concat.apply([], clozes.map(function(c){ return c.ans.map(function(a){ return a[0]; }); })))
@@ -550,8 +570,9 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     }
     function isRight(i, v){ return cur.ans[i].map(norm).indexOf(norm(v)) >= 0; }
     p.appendChild(el('p','hint msg', type==='choice' ? '選出適合填入空格的字' : '把空格填完整'));
-    p.appendChild(el('div','zhq small',cur.zh));
+    if(cur.zh) p.appendChild(el('div','zhq small',cur.zh));
     var sent = el('div','cloze'); p.appendChild(sent);
+    if(cur.kind === 'exam'){ sent.style.textAlign = 'left'; sent.style.lineHeight = '2.2'; }
     var fb = el('div','fb'); fb.setAttribute('role','status');
     function reveal(ok){
       fb.className = 'fb ' + (ok ? 'ok' : 'bad');
@@ -570,7 +591,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
       var round = function(){
         slots.forEach(function(s,i){ if(i === bi) s.classList.add('active'); else s.classList.remove('active'); });
         opts.textContent = '';
-        clozeOptions(cur.ans[bi]).forEach(function(text){
+        clozeOptions(cur.ans[bi], cur).forEach(function(text){
           var b = el('button','opt',text);
           b.onclick = function(){
             var good = isRight(bi, text);
@@ -642,7 +663,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
         var line = w.kind === 'cloze'
           ? w.en.split(/_{2,}/).reduce(function(s,t,i){ return s + (i ? w.ans[i-1][0] : '') + t; }, '')
           : w.en;
-        ul.appendChild(el('li',null,line + '：' + w.zh + '（' + w.lesson + '）'));
+        ul.appendChild(el('li',null,line + (w.zh ? '：' + w.zh : '') + '（' + w.lesson + '）'));
       });
       p.appendChild(ul);
     }
