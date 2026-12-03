@@ -203,6 +203,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
       var book = (r[2]||'').trim() || '未分類教材';
       var lesson = (r[3]||'').trim() || '未分課';
       var item = {kind:'word', en:en, zh:zh, book:book, lesson:lesson};
+      item.tag = (r[5]||'').trim();   /* F 欄：選項庫標記 */
       if(blank){
         item.kind = zh ? 'cloze' : 'exam';   /* 有空格、沒有中文 = 例句考題 */
         item.en = en.replace(/^\s*\d+(-\d+)?\s*[.、)]\s*/, '');
@@ -390,7 +391,10 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
 
     /* 題型 */
     var f3 = field('題型'), c3 = el('div','chips');
-    [['choice','選擇題'],['spell','拼寫題'],['mix','混合']].forEach(function(m){
+    var modes = [['choice','選擇題'],['spell','拼寫題'],['mix','混合']];
+    if(cfg.kind === 'word') modes.splice(2, 0, ['initial','字首拼字']);
+    else if(cfg.mode === 'initial') cfg.mode = 'spell';
+    modes.forEach(function(m){
       c3.appendChild(chip('radio','mode',m[0],m[1],cfg.mode===m[0],function(){ cfg.mode = m[0]; }));
     });
     f3.appendChild(c3); if(cfg.kind !== 'exam') p.appendChild(f3);
@@ -428,6 +432,7 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     var canChoice = uniq(words.map(function(w){ return w.zh; })).length >= 4;
     quiz = {list:list, i:0, n:0, score:0, wrong:[], ended:false, types:list.map(function(it){
       if(it.kind==='exam') return 'choice';
+      if(cfg.mode==='initial') return it.kind==='word' ? 'initial' : 'spell';
       if(cfg.mode==='spell') return 'spell';
       if(it.kind==='word' && !canChoice) return 'spell';
       if(cfg.mode==='choice') return 'choice';
@@ -443,18 +448,32 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
     }
     return shuffle(picks.concat([word.zh]));
   }
-  /* 例句考題的選項：從同一份教材（同一次考試範圍）所有例句的答案中隨機抽 */
+  /* 例句考題的選項：
+     有填 F 欄「選項庫」→ 從同一個選項庫的單字、片語、例句答案中抽
+     沒填 → 從同一份教材的例句答案中抽
+     答案是片語時，優先抽字數相同的選項 */
   function examOptions(alts, cur){
     var bad = alts.map(norm), correct = alts[0];
-    function answersOf(list){
-      return uniq([].concat.apply([], list.map(function(x){ return x.ans.map(function(a){ return a[0]; }); })));
+    function exAns(list){
+      return [].concat.apply([], list.map(function(x){ return x.ans.map(function(a){ return a[0]; }); }));
     }
-    var bank = answersOf(exams.filter(function(x){ return x.book === cur.book; }));
-    if(bank.length < 4) bank = answersOf(exams);
+    var bank;
+    if(cur.tag){
+      bank = words.filter(function(w){ return w.tag === cur.tag; }).map(function(w){ return w.en; })
+        .concat(exAns(exams.filter(function(x){ return x.tag === cur.tag; })));
+    }else{
+      bank = exAns(exams.filter(function(x){ return x.book === cur.book; }));
+    }
+    bank = uniq(bank);
+    if(bank.length < 4) bank = uniq(exAns(exams));
+    function len(t){ return norm(t).split(' ').length; }
+    var cand = shuffle(bank).filter(function(c){ return bad.indexOf(norm(c)) < 0; });
+    var ordered = cand.filter(function(c){ return len(c) === len(correct); })
+      .concat(cand.filter(function(c){ return len(c) !== len(correct); }));
     var picks = [], seen = {};
-    shuffle(bank).forEach(function(c){
+    ordered.forEach(function(c){
       var k = norm(c);
-      if(picks.length < 3 && bad.indexOf(k) < 0 && !seen[k]){ seen[k] = 1; picks.push(c); }
+      if(picks.length < 3 && !seen[k]){ seen[k] = 1; picks.push(c); }
     });
     return shuffle(picks.concat([correct]));
   }
@@ -523,9 +542,13 @@ var SHEET_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQwrP9-ziyZfvuB
       p.appendChild(opts);
       if(cfg.auto) speak(cur.en);
     }else{
-      p.appendChild(el('p','hint msg','請拼出這個中文的英文單字'));
+      var initial = type === 'initial';
+      p.appendChild(el('p','hint msg', initial ? '請依字首提示，拼出完整的英文單字' : '請拼出這個中文的英文單字'));
       p.appendChild(el('div','zhq',cur.zh));
-      p.appendChild(el('div','blanks', cur.en.split('').map(function(c){ return /[a-z]/i.test(c) ? '_' : c; }).join(' ')));
+      p.appendChild(el('div','blanks', cur.en.split('').map(function(c, i){
+        if(!/[a-z]/i.test(c)) return c;
+        return (initial && (i === 0 || cur.en[i-1] === ' ')) ? c : '_';
+      }).join(' ')));
       if(HAS_TTS){ var r = el('div','wordrow'); r.appendChild(speakBtn(cur.en)); p.appendChild(r); }
       var form = el('div','spell');
       var inp = document.createElement('input');
